@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crossy Road RL</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">🐔</span>
+        <span class="brand-name">Crossy Road <em>RL</em></span>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-tab active" data-page="train">Entraînement</button>
+        <button class="nav-tab" data-page="play">Jeu</button>
+      </nav>
+
+      <div class="active-model" id="active-model-label">Modèle : nouveau (vierge)</div>
+    </header>
+
+    <main>
+      <!-- ================= PAGE ENTRAÎNEMENT ================= -->
+      <section id="page-train" class="page active">
+        <div class="stage">
+          <canvas id="train-canvas"></canvas>
+          <div class="stage-badge" id="train-badge">EN PAUSE</div>
+          <div class="stage-hud">
+            <div><span>Cases</span><strong id="hud-train-score">0</strong></div>
+            <div><span>Record</span><strong id="hud-train-best">0</strong></div>
+            <div><span>ε</span><strong id="hud-train-eps">1.00</strong></div>
+          </div>
+        </div>
+
+        <aside class="sidebar">
+          <div class="card">
+            <div class="card-head">
+              <h2>Entraînement</h2>
+              <div class="head-actions">
+                <button class="btn small" id="btn-new-model" title="Repartir d'un réseau vierge et remettre les records à zéro">＋ Nouveau de zéro</button>
+                <button class="btn primary small" id="btn-toggle-train">▶ Démarrer</button>
+              </div>
+            </div>
+            <div class="session-banner" id="session-banner">
+              <span class="session-dot" id="session-dot"></span>
+              <div class="session-text">
+                <strong id="session-title">Nouveau modèle (vierge)</strong>
+                <span id="session-sub">0 step · record 0 case · aucun entraînement</span>
+              </div>
+            </div>
+            <p class="hint pause-hint" id="pause-status">En pause : clique sur « Démarrer » pour lancer l'entraînement.</p>
+            <label class="slider-row">
+              <span>Cadence</span>
+              <input id="speed-slider" type="range" min="20" max="1500" step="20" value="200" />
+              <strong id="speed-value">200</strong>
+            </label>
+            <div class="distance-banner">
+              <div>
+                <span>Distance max depuis le départ</span>
+                <strong id="stat-distance">0</strong><em>cases</em>
+              </div>
+              <p>Nombre maximal de cases franchies depuis la ligne de départ (y = 0)</p>
+            </div>
+            <div class="stat-grid">
+              <div><span>Steps</span><strong id="stat-steps">0</strong></div>
+              <div><span>Épisodes</span><strong id="stat-episodes">0</strong></div>
+              <div><span>Débit</span><strong id="stat-sps">0 /s</strong></div>
+              <div><span>Loss</span><strong id="stat-loss">—</strong></div>
+              <div><span>Replay</span><strong id="stat-replay">0</strong></div>
+              <div><span>Dist. moy. 20</span><strong id="stat-avg">0.0</strong></div>
+              <div><span>Distance cumulée</span><strong id="stat-total-distance">0</strong></div>
+              <div><span>Meilleur modèle</span><strong id="stat-saved-best">—</strong></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Enregistrer sous un nom</h2></div>
+            <div class="save-row">
+              <input id="model-name" type="text" placeholder="Nom obligatoire, ex: crossy-v1" autocomplete="off" />
+              <button class="btn primary" id="btn-save-model">Enregistrer</button>
+            </div>
+            <p class="hint" id="train-status">Le nom est obligatoire. Aucun modèle n'est chargé automatiquement au démarrage.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Modèles enregistrés</h2>
+              <span class="count" id="models-count">0</span>
+            </div>
+            <div id="models-list" class="models-list"></div>
+            <div class="model-actions">
+              <button class="btn small" id="btn-import">⬆ Importer un modèle</button>
+              <input type="file" id="file-import" accept=".json" hidden />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Progression</h2></div>
+            <canvas id="chart-canvas" width="440" height="150"></canvas>
+            <div class="legend">
+              <span class="dot raw"></span>distance (cases) / épisode
+              <span class="dot avg"></span>moyenne mobile (20)
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- ================= PAGE JEU ================= -->
+      <section id="page-play" class="page">
+        <div class="stage">
+          <canvas id="play-canvas"></canvas>
+          <div class="stage-badge" id="play-badge">MODE HUMAIN</div>
+          <div class="stage-hud">
+            <div><span>Cases</span><strong id="hud-play-score">0</strong></div>
+            <div><span>Record</span><strong id="hud-play-best">0</strong></div>
+            <div><span>Mode</span><strong id="hud-play-mode">Humain</strong></div>
+          </div>
+          <div class="stage-hint" id="play-hint">Flèches / ZQSD · Espace pour attendre</div>
+          <div class="death-overlay hidden" id="death-overlay">
+            <div class="death-card">
+              <h3>Partie terminée</h3>
+              <p id="death-detail">Distance : 0 cases</p>
+              <button class="btn primary" id="btn-replay">Rejouer</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="sidebar">
+          <div class="card">
+            <div class="card-head"><h2>Mode de jeu</h2></div>
+            <div class="segmented" id="play-mode-switch">
+              <button class="seg active" data-play-mode="human">🎮 Jouer seul</button>
+              <button class="seg" data-play-mode="ai">🤖 L'IA joue</button>
+            </div>
+            <p class="hint" id="play-mode-help">Contrôle le poulet avec les flèches ou ZQSD.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Modèle à utiliser</h2></div>
+            <select id="model-select" class="select"></select>
+            <div class="model-actions">
+              <button class="btn primary small" id="btn-load-play">Charger ce modèle</button>
+            </div>
+            <p class="hint" id="play-model-info">Enregistre un modèle depuis l'onglet Entraînement pour pouvoir le faire jouer ici.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Session</h2></div>
+            <div class="stat-grid">
+              <div><span>Distance (cases)</span><strong id="play-score">0</strong></div>
+              <div><span>Record session</span><strong id="play-best">0</strong></div>
+              <div><span>Record du modèle</span><strong id="play-model-record">—</strong></div>
+              <div><span>Parties</span><strong id="play-rounds">0</strong></div>
+              <div><span>Dernière mort</span><strong id="play-reason">—</strong></div>
+              <div><span>Mort à (cases)</span><strong id="play-death-at">—</strong></div>
+            </div>
+            <button class="btn small" id="btn-restart-play" style="width:100%;margin-top:12px">↺ Nouvelle partie</button>
+          </div>
+        </aside>
+      </section>
+    </main>
+
+    <div class="toast" id="toast"></div>
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>

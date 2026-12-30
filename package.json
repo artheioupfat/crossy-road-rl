@@ -1,0 +1,11 @@
+{
+  "name": "crossy-road-rl",
+  "version": "0.2.0",
+  "description": "Crossy Road en JavaScript avec entraînement DQN visuel en temps réel",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "devDependencies": {}
+}
