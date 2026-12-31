@@ -17,11 +17,19 @@ const MIME = {
 
 http
   .createServer((req, res) => {
-    const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    let pathname = '/';
+    try {
+      pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {
+      res.writeHead(400);
+      res.end('Bad request');
+      return;
+    }
     const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const file = path.resolve(root, relative);
+    const relToRoot = path.relative(root, file);
 
-    if (!file.startsWith(root)) {
+    if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;

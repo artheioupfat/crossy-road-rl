@@ -21,10 +21,11 @@ run: check
 	echo "Prêt : $(URL) (Ctrl+C pour arrêter)"; \
 	wait $$SERVER_PID
 
-## Vérifie la syntaxe des fichiers JS
+## Vérifie la syntaxe JS et exécute les tests unitaires (sans dépendance)
 check:
-	@for f in server.js src/*.js; do node --check "$$f" || exit 1; done
-	@echo "Syntaxe JS OK"
+	@for f in server.js src/*.js tests/*.mjs; do node --check "$$f" || exit 1; done
+	@node --test --test-reporter=dot tests/*.test.mjs
+	@echo "Syntaxe JS OK et tests unitaires OK"
 
 clean:
 	@rm -f crossy-rl-*.json

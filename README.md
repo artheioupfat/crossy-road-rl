@@ -1,36 +1,116 @@
 # Crossy Road RL
 
-Implémentation **100 % navigateur** de Crossy Road en rendu **voxel isométrique 3D**, avec un agent **DQN** (Deep Q-Network) écrit en JS pur : entraînement à grande vitesse, aperçu visuel en direct, modèles enregistrés par nom, puis jeu manuel ou joué par l'IA. Zéro dépendance, zéro build.
+Implémentation **100 % navigateur** de Crossy Road en rendu **voxel isométrique 3D**, avec un agent **DQN** (Double DQN, JS pur sans dépendance) entraîné en direct : modèles nommés sauvegardés automatiquement, suivi visuel des récompenses (bonus et malus), page de comparaison des modèles et mode Jeu (manuel, modèle ou démonstration). Zéro dépendance externe, zéro build.
 
-## Lancer
+## Lancer le jeu
 
 ```bash
-npm start
-# puis ouvrir http://localhost:8080
+make run
+# équivaut à : vérification make check, lancement de server.js et ouverture du navigateur sur http://localhost:8080
 ```
 
-(Alternative sans Node : `python3 -m http.server 8080`, puis ouvrir `http://localhost:8080`. Les modules ES nécessitent un serveur HTTP, pas `file://`.)
+Autres façons de lancer :
+
+```bash
+npm start                  # démarre server.js sur http://localhost:8080
+PORT=8081 make run         # choisir un autre port
+python3 -m http.server 8080  # alternative sans Node (puis ouvrir http://localhost:8080)
+```
+
+Les modules ES nécessitent un serveur HTTP : ouvrir `index.html` en `file://` ne fonctionne pas.
+
+## Vérifications et tests
+
+```bash
+make check    # vérifie la syntaxe de tous les fichiers JS et lance les tests unitaires (node:test)
+npm test      # lance uniquement les tests unitaires de tests/core.test.mjs
+```
 
 ## Interface
 
-- **▶ Entraîner** : l'agent accumule des centaines de milliers de steps en arrière-plan (DQN + Double DQN + replay buffer + Adam + cible douce + ε-greedy), pendant que le canvas montre en temps réel sa politique actuelle. Le curseur *Steps / frame* règle le débit (plafonné pour garder l'UI fluide).
-- **👁 Voir l'IA** : évaluation greedy (ε = 0), sans limite de temps — l'objectif est que l'agent survive indéfiniment.
-- **🎮 Jouer** : flèches / ZQSD, Espace pour attendre.
+Trois pages accessibles depuis la barre supérieure.
+
+### 1. Entraînement
+
+- **Sélecteur Modèle** (en haut du panneau de droite) : « Nouveau modèle (vierge) » (réseau neuf, statistiques à zéro, `ε = 1`) ou un modèle enregistré (chargement de ses poids, steps, `ε`, épisodes, record, distance cumulée, historique de scores et historique de bonus/malus).
+- **Nom obligatoire et auto-sauvegarde** : impossible de lancer un entraînement sans nom valide et non déjà utilisé (pour ne pas écraser un modèle existant par accident). Dès le démarrage, le modèle est créé sous ce nom et **sauvegardé automatiquement** toutes les 2 s, à la pause, au changement de modèle ou de page et à la fermeture de l'onglet.
+- **Pause automatique en changeant de page** : quitter la page Entraînement (vers Jeu ou Modèles) met l'entraînement en pause et sauvegarde immédiatement. Au retour sur Entraînement, il faut cliquer sur « Reprendre l'entraînement ». (Dans un onglet Firefox mis en arrière-plan ou minimisé, `requestAnimationFrame` est ralenti par le navigateur.)
+- **Cadence d'entraînement** (curseur 20 à 1 500 steps/s, 200 par défaut) : règle le nombre de décisions simulées par seconde. Tout l'apprentissage est compté en steps, jamais en temps réel (voir « Hyperparamètres DQN » ci-dessous).
+- **Progression** : courbe des cases par épisode (barres brutes + moyenne mobile sur 20 épisodes).
+- **Bonus et malus** : courbe des récompenses perçues pendant l'entraînement, mise à jour en direct et sauvegardée avec chaque modèle (120 derniers épisodes).
+  - Mode **Résumé** : trois courbes (moyennes mobiles sur 20 épisodes) — **Bonus** en vert au-dessus de zéro, **Malus** en rouge en dessous de zéro, **Net (bonus + malus)** en bleu — ainsi que les barres de récompense nette brute par épisode. L'axe zéro est symétrique pour comparer directement gains et pertes.
+  - Mode **Par cause** : contribution moyenne de chaque source sur l'épisode — cases gagnées (vert), morts (rouge), attente + recul (orange), temps écoulé (gris).
+  - Sous la courbe : moyennes bonus / malus / net des 20 derniers épisodes, répartition en pourcentage des malus par cause, et le barème complet.
+- **Importer / Exporter** : JSON compact sans perte des poids (`Float32Array` encodés en base64, format `crossy-rl-f32-b64`). L'import accepte aussi l'ancien format à tableaux de nombres. Un import dont le nom existe déjà est renommé `nom-2` pour ne rien écraser.
+
+#### Barème des récompenses (bonus et malus)
+
+Défini dans `REWARD_RULES` (`src/game.js`). À chaque pas, la récompense reçue par l'agent est la somme exacte de ces termes :
+
+| Composante | Valeur | Rôle |
+| --- | --- | --- |
+| Nouvelle ligne record atteinte (bonus) | `+1` par case | Récompense l'avancée vers l'avant |
+| Coût de temps (chaque pas) | `-0.015` | Pénalise la perte de temps et l'immobilisme prolongé |
+| Attendre (action `Attendre`) | `-0.03` en plus | Avec le coût de temps, attendre coûte `-0.045` au total |
+| Reculer (action `Bas`) | `-0.1` en plus | Avec le coût de temps, reculer coûte `-0.115` au total |
+| Mort | `-3` | Voiture, train, noyade, sortie latérale de l'écran ou rattrapé par la poursuite |
+
+Le DQN maximise la somme **actualisée** de ces récompenses (`γ = 0.99`), et non la seule distance parcourue.
+
+#### Hyperparamètres DQN (`src/dqn.js`)
+
+- Réseau MLP `652 → 64 → 48 → 5` (45 157 poids, ~180 Ko), activations ReLU.
+- Double DQN, cible douce (`tau = 0.01`), optimiseur Adam (`learningRate = 0.001`), perte Huber.
+- Replay buffer de 40 000 transitions (`minReplay = 1 000` avant la première mise à jour de poids).
+- Mise à jour du réseau **1 pas sur 3** (`trainFrequency = 3`), batch de **16** transitions.
+- Exploration ε-greedy : `ε` décroît linéairement de `1.0` à `0.04` sur **35 000 steps** (environ 2 min 55 à 200 steps/s, ou 23 s à 1 500 steps/s).
+- 1 step = 1 décision du poulet : la cadence réelle en secondes ne change pas la quantité apprise par step, seulement la durée d'attente.
+
+### 2. Jeu
+
+- **Qui joue ?** (en haut du panneau) : **Mode manuel (clavier)** (flèches / ZQSD / WASD, Espace pour attendre, `R` pour recommencer), un **modèle enregistré**, **l'agent de démonstration** (heuristique) ou la **session d'entraînement actuelle** (copie isolée évaluée en greedy `ε = 0`).
+- **Interrupteur Auto** (activé par défaut) :
+  - **Activé** : après une mort du modèle (ou de l'heuristique / session), la partie se relance automatiquement après 1 s.
+  - **Désactivé** : l'écran de fin de partie reste affiché avec le bouton **« Try again »** ; il faut cliquer dessus (ou sur « Nouvelle partie ») pour relancer le modèle.
+  - En mode manuel, l'humain garde toujours la main (pas de relance forcée ; bouton « Rejouer »).
+- **Curseur de cadence de jeu** (2 à 100 steps/s, 10 par défaut) : règle la vitesse d'exécution des parties sur la page Jeu, indépendamment de la cadence d'entraînement. Utile pour observer les décisions au ralenti ou accélérer une évaluation.
+
+### 3. Modèles
+
+- **Tableau** de tous les modèles enregistrés (steps, épisodes, record, moyenne 20, distance cumulée, `ε`, date de sauvegarde) avec filtre par nom, mise à jour en place et actions **Entraîner**, **Jouer** et **Corbeille**.
+- **Comparaison** : cochez les modèles à comparer (tous cochés par défaut) pour obtenir un tableau comparatif (meilleure valeur mise en avant sur chaque métrique) et un graphique commutable entre **Courbes** (moyennes mobiles sur 20) et **Barres** (records et moyennes).
+- **Corbeille** : les modèles supprimés y sont déplacés et restent récupérables via **Restaurer** (en cas d'homonyme, restauration sous `nom-2`). Suppression définitive et vidage de la corbeille protégés par confirmation en deux clics.
+
+## Stockage des modèles
+
+Les modèles sont stockés dans **IndexedDB** (`crossy-rl-db`, magasins `models` et `trash`) avec les poids en `Float32Array` binaires (~360 Ko par modèle au lieu de ~1,8 Mo en JSON texte). Un cache mémoire offre une lecture synchrone ; les écritures sont persistées en arrière-plan et vidées à la fermeture.
+
+- À la première ouverture, les modèles présents dans l'ancienne clé `localStorage` `crossy-rl-models-v1` sont automatiquement migrés vers IndexedDB, puis cette clé est supprimée.
+- Si IndexedDB est indisponible, un secours automatique utilise `localStorage` en base64 compact, puis la mémoire vive en dernier recours.
+- Les historiques sauvegardés par modèle sont limités aux 120 derniers épisodes (`scoreHistory` et `rewardHistory`).
 
 ## Fichiers
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/game.js` | Simulation Crossy Road : lignes herbe/route/eau/rail, trafic infini, bûches, train, poursuite, observation (652 floats) + récompenses |
-| `src/renderer.js` | Rendu Canvas **voxel isométrique 3D** (projection oblique, faces ombrées, modèles 3D, ombres, étincelles d'eau, feux, aigle) |
-| `src/palette.js` | Couleurs extraites des textures du clone MIT `Expo-Crossy-Road` + ombrage des faces |
-| `src/dqn.js` | MLP + Adam + replay buffer compact + Double DQN (JS pur) |
-| `src/agents.js` | Interface `window.CrossyAI` + heuristique de démo |
-| `src/app.js` | Navigation entre les deux pages, boucle d'entraînement, boucle de jeu, graphiques |
-| `server.js` | Serveur statique sans dépendance |
+| `index.html` | Structure des trois pages (Entraînement, Jeu, Modèles) |
+| `styles.css` | Styles sombres sobres (rayon 4 px, sans dégradé, monospace pour les chiffres) |
+| `src/game.js` | Simulation Crossy Road : lignes herbe/route/eau/rail, trafic, bûches, trains, poursuite, observation (652 floats) et barème `REWARD_RULES` |
+| `src/renderer.js` | Rendu Canvas voxel isométrique 3D procédural (projection oblique, faces ombrées, ombres, particules) |
+| `src/palette.js` | Couleurs calibrées sur les textures du clone MIT `Expo-Crossy-Road` |
+| `src/dqn.js` | MLP, optimiseur Adam, replay buffer compact et Double DQN (JS pur) |
+| `src/agents.js` | Interface d'extension `window.CrossyAI` et agent heuristique de démonstration |
+| `src/storage.js` | Persistance IndexedDB, migration depuis `localStorage`, corbeille, export/import base64, secours localStorage |
+| `src/rng.js` | Générateur pseudo-aléatoire déterministe à graine |
+| `src/app.js` | Navigation entre les trois pages, boucles d'entraînement et de jeu, courbes, auto-sauvegarde |
+| `tests/core.test.mjs` | Tests unitaires sans dépendance (`node:test`) sur les récompenses, le DQN et l'agent de démo |
+| `server.js` | Serveur statique local sans dépendance (port `PORT` ou 8080) |
+| `Makefile` | Cibles `run`, `check` (syntaxe + tests unitaires) et `clean` |
 
-## Assets
+## Assets et crédits
 
-Le dossier `assets/expo_crossy_road/` (clone MIT `EvanBacon/Expo-Crossy-Road`, licence et notice incluses) est conservé comme référence de couleurs. Le rendu Canvas est dessiné procéduralement à partir de cette palette ; les UV atlases 3D ne sont pas chargés à l'exécution.
+Le dossier `assets/expo_crossy_road/` provient du clone open source MIT [`EvanBacon/Expo-Crossy-Road`](https://github.com/EvanBacon/Expo-Crossy-Road) (licence et notice incluses dans `assets/expo_crossy_road/licenses/`). Il sert de référence de couleurs : le rendu Canvas est entièrement dessiné procéduralement et ne charge aucune texture ni fichier `.obj` à l'exécution.
 
-Projet inspiré de la mécanique de Crossy Road, non officiel.
+Pour brancher votre propre stratégie sans modifier le moteur, définissez `window.CrossyAI = { name, selectAction(obs, game), onStep(obs, action, reward, nextObs, done), onReset() }` (`onStep` et `onReset` optionnels) avant le chargement de `src/app.js` (voir `src/agents.js`) : elle apparaît alors automatiquement dans le sélecteur « Qui joue ? » de la page Jeu sous son nom, avec `(window.CrossyAI)`. L’interrupteur **Auto** et le **curseur de cadence** s’appliquent aussi à elle.
+
+Projet éducatif inspiré de la mécanique de Crossy Road, non affilié à Hipster Whale ou KlickTock.

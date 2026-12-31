@@ -3,22 +3,33 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Crossy Road RL</title>
+    <title>Crossy Road RL — Console d'entraînement</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230d1117'/%3E%3Crect x='5' y='5' width='22' height='22' fill='none' stroke='%233fb950' stroke-width='3'/%3E%3Crect x='12' y='12' width='8' height='8' fill='%23e6edf3'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-icon">🐔</span>
-        <span class="brand-name">Crossy Road <em>RL</em></span>
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" />
+          <rect x="8" y="8" width="8" height="8" fill="currentColor" />
+        </svg>
+        <span class="brand-name">Crossy Road <span class="brand-suffix">RL</span></span>
       </div>
 
-      <nav class="nav" id="nav">
+      <nav class="nav" id="nav" aria-label="Navigation principale">
         <button class="nav-tab active" data-page="train">Entraînement</button>
         <button class="nav-tab" data-page="play">Jeu</button>
+        <button class="nav-tab" data-page="models">Modèles</button>
       </nav>
 
-      <div class="active-model" id="active-model-label">Modèle : nouveau (vierge)</div>
+      <div class="topbar-right">
+        <span class="active-label">Modèle actif</span>
+        <span class="active-model" id="active-model-label">Aucun</span>
+      </div>
     </header>
 
     <main>
@@ -35,75 +46,137 @@
         </div>
 
         <aside class="sidebar">
-          <div class="card">
+          <!-- 1. Sélection / nom du modèle en tout premier -->
+          <section class="card">
+            <div class="card-head">
+              <h2>Modèle</h2>
+              <span class="tag tag-muted" id="model-state-tag">Non enregistré</span>
+            </div>
+
+            <label class="field-label" for="train-model-select">Sélectionner un modèle</label>
+            <select id="train-model-select" class="select"></select>
+
+            <div class="field-block">
+              <label class="field-label" for="model-name">Nom du modèle <span class="required">*</span></label>
+              <div class="save-row">
+                <input
+                  id="model-name"
+                  type="text"
+                  placeholder="ex. crossy-v1"
+                  autocomplete="off"
+                  maxlength="60"
+                />
+                <button class="btn" id="btn-save-model">Sauvegarder</button>
+              </div>
+              <p class="field-feedback" id="name-feedback">
+                Le nom est obligatoire avant de lancer un entraînement.
+              </p>
+            </div>
+
+            <div class="model-summary">
+              <strong id="session-title">Nouveau modèle (vierge)</strong>
+              <span id="session-sub">0 step · 0 épisode · record 0 case</span>
+            </div>
+
+            <p class="hint" id="train-status">
+              Aucun modèle chargé. Les poids seront sauvegardés automatiquement pendant l’entraînement.
+            </p>
+
+            <div class="model-tools">
+              <button class="btn small" id="btn-import" title="Importer un modèle depuis un fichier JSON">Importer</button>
+              <input type="file" id="file-import" accept=".json" hidden />
+              <button class="btn small" id="btn-export" title="Exporter le modèle sélectionné en JSON">Exporter</button>
+              <button class="btn small danger" id="btn-delete-model" title="Placer ce modèle dans la corbeille">Corbeille</button>
+            </div>
+          </section>
+
+          <!-- 2. Contrôles d'entraînement -->
+          <section class="card">
             <div class="card-head">
               <h2>Entraînement</h2>
-              <div class="head-actions">
-                <button class="btn small" id="btn-new-model" title="Repartir d'un réseau vierge et remettre les records à zéro">＋ Nouveau de zéro</button>
-                <button class="btn primary small" id="btn-toggle-train">▶ Démarrer</button>
-              </div>
+              <span class="mono muted" id="stat-sps">0 /s</span>
             </div>
-            <div class="session-banner" id="session-banner">
-              <span class="session-dot" id="session-dot"></span>
-              <div class="session-text">
-                <strong id="session-title">Nouveau modèle (vierge)</strong>
-                <span id="session-sub">0 step · record 0 case · aucun entraînement</span>
+
+            <button class="btn primary btn-block" id="btn-toggle-train" disabled>
+              Démarrer l'entraînement
+            </button>
+            <p class="hint" id="pause-status">
+              Sélectionnez un modèle enregistré ou donnez un nom au nouveau modèle pour démarrer.
+            </p>
+
+            <div class="slider-field">
+              <div class="slider-label">
+                <label for="speed-slider">Cadence</label>
+                <span><strong id="speed-value">200</strong> <span class="muted">steps/s</span></span>
               </div>
-            </div>
-            <p class="hint pause-hint" id="pause-status">En pause : clique sur « Démarrer » pour lancer l'entraînement.</p>
-            <label class="slider-row">
-              <span>Cadence</span>
               <input id="speed-slider" type="range" min="20" max="1500" step="20" value="200" />
-              <strong id="speed-value">200</strong>
-            </label>
-            <div class="distance-banner">
-              <div>
-                <span>Distance max depuis le départ</span>
-                <strong id="stat-distance">0</strong><em>cases</em>
-              </div>
-              <p>Nombre maximal de cases franchies depuis la ligne de départ (y = 0)</p>
             </div>
+          </section>
+
+          <!-- 3. Statistiques du modèle -->
+          <section class="card">
+            <div class="card-head">
+              <h2>Statistiques du modèle</h2>
+            </div>
+
             <div class="stat-grid">
               <div><span>Steps</span><strong id="stat-steps">0</strong></div>
               <div><span>Épisodes</span><strong id="stat-episodes">0</strong></div>
-              <div><span>Débit</span><strong id="stat-sps">0 /s</strong></div>
+              <div><span>Moyenne (20)</span><strong id="stat-avg">0.0</strong></div>
+              <div><span>Replay buffer</span><strong id="stat-replay">0</strong></div>
               <div><span>Loss</span><strong id="stat-loss">—</strong></div>
-              <div><span>Replay</span><strong id="stat-replay">0</strong></div>
-              <div><span>Dist. moy. 20</span><strong id="stat-avg">0.0</strong></div>
               <div><span>Distance cumulée</span><strong id="stat-total-distance">0</strong></div>
-              <div><span>Meilleur modèle</span><strong id="stat-saved-best">—</strong></div>
+              <div class="stat-wide"><span>Record parmi les modèles sauvegardés</span><strong id="stat-saved-best">—</strong></div>
             </div>
-          </div>
+          </section>
 
-          <div class="card">
-            <div class="card-head"><h2>Enregistrer sous un nom</h2></div>
-            <div class="save-row">
-              <input id="model-name" type="text" placeholder="Nom obligatoire, ex: crossy-v1" autocomplete="off" />
-              <button class="btn primary" id="btn-save-model">Enregistrer</button>
-            </div>
-            <p class="hint" id="train-status">Le nom est obligatoire. Aucun modèle n'est chargé automatiquement au démarrage.</p>
-          </div>
-
-          <div class="card">
+          <!-- 4. Progression -->
+          <section class="card">
             <div class="card-head">
-              <h2>Modèles enregistrés</h2>
-              <span class="count" id="models-count">0</span>
+              <h2>Progression</h2>
+              <span class="muted small-text">cases par épisode</span>
             </div>
-            <div id="models-list" class="models-list"></div>
-            <div class="model-actions">
-              <button class="btn small" id="btn-import">⬆ Importer un modèle</button>
-              <input type="file" id="file-import" accept=".json" hidden />
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head"><h2>Progression</h2></div>
-            <canvas id="chart-canvas" width="440" height="150"></canvas>
+            <canvas id="chart-canvas" width="440" height="160"></canvas>
             <div class="legend">
-              <span class="dot raw"></span>distance (cases) / épisode
-              <span class="dot avg"></span>moyenne mobile (20)
+              <span class="swatch raw"></span>Épisode
+              <span class="swatch avg"></span>Moyenne mobile (20)
             </div>
-          </div>
+          </section>
+
+          <!-- 5. Bonus et malus (récompenses RL) -->
+          <section class="card">
+            <div class="card-head reward-head">
+              <h2>Bonus et malus</h2>
+              <div class="seg-group reward-seg" role="group" aria-label="Affichage des récompenses">
+                <button type="button" class="seg-btn active" data-rmode="summary">Résumé</button>
+                <button type="button" class="seg-btn" data-rmode="causes">Par cause</button>
+              </div>
+            </div>
+            <canvas id="reward-canvas" width="440" height="180"></canvas>
+            <div class="legend" id="reward-legend">
+              <span class="legend-item"><span class="swatch bonus"></span>Bonus (+)</span>
+              <span class="legend-item"><span class="swatch malus"></span>Malus (-)</span>
+              <span class="legend-item"><span class="swatch net"></span>Net = bonus + malus</span>
+            </div>
+
+            <div class="reward-live">
+              <div><span>Bonus moy.</span><strong class="mono pos" id="reward-avg-bonus">+0.00</strong></div>
+              <div><span>Malus moy.</span><strong class="mono neg" id="reward-avg-malus">0.00</strong></div>
+              <div><span>Net moy.</span><strong class="mono neu" id="reward-avg-net">0.00</strong></div>
+            </div>
+            <p class="reward-breakdown muted small-text" id="reward-breakdown">Aucun épisode terminé pour le moment.</p>
+
+            <div class="reward-rules" aria-label="Barème des bonus et malus">
+              <div><span>Nouvelle ligne record atteinte</span><strong class="mono pos" id="rr-newrow">+1</strong></div>
+              <div><span>Coût de temps (chaque pas)</span><strong class="mono neg" id="rr-time">-0.015</strong></div>
+              <div><span>Attendre (en plus du coût de temps)</span><strong class="mono neg" id="rr-wait">-0.03</strong></div>
+              <div><span>Reculer (en plus du coût de temps)</span><strong class="mono neg" id="rr-down">-0.1</strong></div>
+              <div><span>Mourir (voiture, train, eau, bord…)</span><strong class="mono neg" id="rr-death">-3</strong></div>
+            </div>
+            <p class="hint reward-note" id="reward-note">
+              Le modèle apprend à maximiser la somme de ces récompenses (actualisée à chaque pas), pas seulement la distance.
+            </p>
+          </section>
         </aside>
       </section>
 
@@ -111,11 +184,11 @@
       <section id="page-play" class="page">
         <div class="stage">
           <canvas id="play-canvas"></canvas>
-          <div class="stage-badge" id="play-badge">MODE HUMAIN</div>
+          <div class="stage-badge" id="play-badge">MODE MANUEL</div>
           <div class="stage-hud">
             <div><span>Cases</span><strong id="hud-play-score">0</strong></div>
             <div><span>Record</span><strong id="hud-play-best">0</strong></div>
-            <div><span>Mode</span><strong id="hud-play-mode">Humain</strong></div>
+            <div><span>Mode</span><strong id="hud-play-mode">Manuel</strong></div>
           </div>
           <div class="stage-hint" id="play-hint">Flèches / ZQSD · Espace pour attendre</div>
           <div class="death-overlay hidden" id="death-overlay">
@@ -128,41 +201,158 @@
         </div>
 
         <aside class="sidebar">
-          <div class="card">
-            <div class="card-head"><h2>Mode de jeu</h2></div>
-            <div class="segmented" id="play-mode-switch">
-              <button class="seg active" data-play-mode="human">🎮 Jouer seul</button>
-              <button class="seg" data-play-mode="ai">🤖 L'IA joue</button>
+          <!-- 1. Choix direct du joueur en haut -->
+          <section class="card">
+            <div class="card-head">
+              <h2>Qui joue ?</h2>
             </div>
-            <p class="hint" id="play-mode-help">Contrôle le poulet avec les flèches ou ZQSD.</p>
-          </div>
 
-          <div class="card">
-            <div class="card-head"><h2>Modèle à utiliser</h2></div>
-            <select id="model-select" class="select"></select>
-            <div class="model-actions">
-              <button class="btn primary small" id="btn-load-play">Charger ce modèle</button>
+            <label class="field-label" for="play-actor-select">Mode manuel ou modèle</label>
+            <select id="play-actor-select" class="select"></select>
+
+            <p class="hint" id="play-mode-help">Contrôlez le poulet avec le clavier.</p>
+            <p class="model-summary single" id="play-model-info">Flèches ou ZQSD pour se déplacer · Espace pour attendre.</p>
+          </section>
+
+          <!-- 2. Session de jeu -->
+          <section class="card">
+            <div class="card-head">
+              <h2>Session de jeu</h2>
+              <button class="btn small" id="btn-restart-play">Nouvelle partie</button>
             </div>
-            <p class="hint" id="play-model-info">Enregistre un modèle depuis l'onglet Entraînement pour pouvoir le faire jouer ici.</p>
-          </div>
 
-          <div class="card">
-            <div class="card-head"><h2>Session</h2></div>
-            <div class="stat-grid">
+            <div class="auto-row">
+              <div class="auto-text">
+                <label for="auto-restart-toggle">Auto</label>
+                <span class="muted small-text" id="auto-restart-hint">Relance automatique du modèle après chaque mort</span>
+              </div>
+              <label class="switch" title="Activer ou désactiver la relance automatique">
+                <input type="checkbox" id="auto-restart-toggle" checked />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="slider-field play-speed-field">
+              <div class="slider-label">
+                <label for="play-speed-slider">Cadence</label>
+                <span><strong id="play-speed-value">10</strong> <span class="muted">steps/s</span></span>
+              </div>
+              <input id="play-speed-slider" type="range" min="2" max="100" step="1" value="10" />
+            </div>
+
+            <div class="stat-grid even-rows">
               <div><span>Distance (cases)</span><strong id="play-score">0</strong></div>
               <div><span>Record session</span><strong id="play-best">0</strong></div>
               <div><span>Record du modèle</span><strong id="play-model-record">—</strong></div>
               <div><span>Parties</span><strong id="play-rounds">0</strong></div>
-              <div><span>Dernière mort</span><strong id="play-reason">—</strong></div>
               <div><span>Mort à (cases)</span><strong id="play-death-at">—</strong></div>
+              <div><span>Dernière mort</span><strong id="play-reason">—</strong></div>
             </div>
-            <button class="btn small" id="btn-restart-play" style="width:100%;margin-top:12px">↺ Nouvelle partie</button>
-          </div>
+          </section>
         </aside>
+      </section>
+
+      <!-- ================= PAGE MODÈLES (comparaison + corbeille) ================= -->
+      <section id="page-models" class="page models-page">
+        <section class="card">
+          <div class="card-head wrap-head">
+            <div class="head-left">
+              <h2>Modèles enregistrés</h2>
+              <span class="tag tag-muted" id="models-count">0</span>
+              <span class="muted small-text">Cochez des modèles pour les comparer ci-dessous.</span>
+            </div>
+            <input
+              type="search"
+              id="models-filter"
+              class="filter-input"
+              placeholder="Filtrer par nom…"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table" id="models-table">
+              <thead>
+                <tr>
+                  <th class="check-col">
+                    <input type="checkbox" id="compare-check-all" title="Tout sélectionner / tout désélectionner" aria-label="Tout sélectionner pour comparer" />
+                  </th>
+                  <th>Modèle</th>
+                  <th class="num">Steps</th>
+                  <th class="num">Épisodes</th>
+                  <th class="num">Record</th>
+                  <th class="num">Moy. (20)</th>
+                  <th class="num">Dist. cumulée</th>
+                  <th class="num">ε</th>
+                  <th>Sauvegardé le</th>
+                  <th class="actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="models-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head wrap-head">
+            <div class="head-left">
+              <h2>Comparaison</h2>
+              <span class="muted small-text" id="compare-count">0 modèle sélectionné</span>
+            </div>
+            <div class="seg-group" role="group" aria-label="Type de graphique de comparaison">
+              <button class="seg-btn active" data-cmode="curves">Courbes</button>
+              <button class="seg-btn" data-cmode="bars">Records &amp; moyennes</button>
+            </div>
+          </div>
+
+          <p class="hint compare-placeholder" id="compare-empty">
+            Aucun modèle coché. Sélectionnez au moins un modèle dans le tableau ci-dessus pour comparer leurs statistiques et leurs courbes.
+          </p>
+
+          <div id="compare-content">
+            <div class="table-wrap">
+              <table class="data-table compare-table">
+                <thead id="compare-thead"></thead>
+                <tbody id="compare-tbody"></tbody>
+              </table>
+            </div>
+            <div class="compare-chart-block">
+              <canvas id="compare-canvas" width="1200" height="260"></canvas>
+              <div class="legend" id="compare-legend"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head wrap-head">
+            <div class="head-left">
+              <h2>Corbeille</h2>
+              <span class="tag tag-muted" id="trash-count">0</span>
+              <span class="muted small-text">Les modèles supprimés restent ici jusqu’à vidage ou suppression définitive.</span>
+            </div>
+            <button class="btn small danger" id="btn-empty-trash" disabled>Vider la corbeille</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Modèle</th>
+                  <th class="num">Steps</th>
+                  <th class="num">Record</th>
+                  <th class="num">Moy. (20)</th>
+                  <th>Supprimé le</th>
+                  <th class="actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="trash-tbody"></tbody>
+            </table>
+          </div>
+        </section>
       </section>
     </main>
 
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script type="module" src="src/app.js"></script>
   </body>
 </html>

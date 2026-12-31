@@ -20,6 +20,20 @@ const EASY_ROWS = 7;
 const DIFFICULTY_RAMP = 110;
 const CHASE_START = -2;
 
+// Barème de récompenses (reward shaping) : la récompense d'un pas est la somme exacte
+// de ces composantes. Source unique de vérité pour le jeu et l'affichage pédagogique.
+export const REWARD_RULES = Object.freeze({
+  newRow: 1.0, // bonus par nouvelle ligne record atteinte
+  stepTime: -0.015, // malus de temps appliqué à chaque pas
+  waitExtra: -0.03, // malus supplémentaire si le poulet attend
+  downExtra: -0.1, // malus supplémentaire si le poulet recule
+  death: -3.0, // malus de mort (voiture, train, noyade, bord, poursuite)
+});
+
+export function emptyRewardParts() {
+  return { forward: 0, time: 0, wait: 0, back: 0, death: 0 };
+}
+
 function mod(a, n) {
   return ((a % n) + n) % n;
 }
@@ -50,6 +64,7 @@ export class CrossyGame {
     this.ticks = 0;
     this.episodeReturn = 0;
     this.episodeSteps = 0;
+    this.lastRewardParts = emptyRewardParts();
     this.carry = 0;
     this.done = false;
     this.deathReason = null;
@@ -283,7 +298,10 @@ export class CrossyGame {
   }
 
   step(action) {
-    if (this.done) return { obs: this.getObservation(), reward: 0, done: true, info: this.info() };
+    if (this.done) {
+      this.lastRewardParts = emptyRewardParts();
+      return { obs: this.getObservation(), reward: 0, done: true, info: this.info() };
+    }
 
     this.prevPlayer = { ...this.player };
     const delta = [
@@ -336,18 +354,21 @@ export class CrossyGame {
         lane?.type === 'road' ? 'voiture' : 'arbre';
     }
 
-    let reward = -0.015;
-    if (action === ACTION_WAIT) reward -= 0.03;
-    if (action === ACTION_DOWN) reward -= 0.1;
+    const parts = emptyRewardParts();
+    parts.time = REWARD_RULES.stepTime;
+    if (action === ACTION_WAIT) parts.wait = REWARD_RULES.waitExtra;
+    if (action === ACTION_DOWN) parts.back = REWARD_RULES.downExtra;
     if (this.player.y > this.maxY) {
-      reward += this.player.y - this.maxY;
+      parts.forward = (this.player.y - this.maxY) * REWARD_RULES.newRow;
       this.maxY = this.player.y;
     }
     if (deathReason) {
-      reward -= 3.0;
+      parts.death = REWARD_RULES.death;
       this.done = true;
       this.deathReason = deathReason;
     }
+    const reward = parts.forward + parts.time + parts.wait + parts.back + parts.death;
+    this.lastRewardParts = parts;
     this.episodeReturn += reward;
 
     return {
@@ -365,6 +386,7 @@ export class CrossyGame {
       episodeReturn: this.episodeReturn,
       deathReason: this.deathReason,
       chaseY: this.chaseY,
+      rewardParts: { ...this.lastRewardParts },
     };
   }
 

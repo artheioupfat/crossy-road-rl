@@ -1,4 +1,4 @@
-import { ACTION_UP, ACTION_WAIT } from './game.js';
+import { ACTION_UP, ACTION_LEFT, ACTION_RIGHT, ACTION_WAIT } from './game.js';
 
 // ============================================================================
 // Point d'extension pour brancher ta propre IA :
@@ -54,8 +54,8 @@ export class HeuristicAgent {
     }
 
     if (bestScore < -2) return ACTION_WAIT;
-    if (bestX < x) return 2;
-    if (bestX > x) return 3;
+    if (bestX < x) return ACTION_LEFT;
+    if (bestX > x) return ACTION_RIGHT;
     return ACTION_UP;
   }
 }
