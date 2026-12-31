@@ -21,7 +21,8 @@
       </div>
 
       <nav class="nav" id="nav" aria-label="Navigation principale">
-        <button class="nav-tab active" data-page="train">Entraînement</button>
+        <button class="nav-tab active" data-page="home">Accueil</button>
+        <button class="nav-tab" data-page="train">Entraînement</button>
         <button class="nav-tab" data-page="play">Jeu</button>
         <button class="nav-tab" data-page="models">Modèles</button>
       </nav>
@@ -33,9 +34,138 @@
     </header>
 
     <main>
+      <!-- ================= PAGE ACCUEIL ================= -->
+      <section id="page-home" class="page home-page active">
+        <div class="home-card">
+          <p class="home-kicker">Apprentissage par renforcement · JavaScript pur</p>
+          <h1 class="home-title">Apprendre à construire un réseau de neurones.</h1>
+          <p class="home-lead">
+            Ce projet vous permet d’apprendre comment fonctionne et comment apprend un réseau de neurones
+            en le créant vous-même, puis en l’entraînant sur un jeu façon Crossy Road, sans aucune bibliothèque externe.
+          </p>
+          <p class="home-lead">
+            Vous choisissez la forme du réseau (nombre de couches cachées et de neurones par couche) ;
+            l’algorithme DQN ajuste ensuite ses poids par essais et erreurs, guidé par des bonus et des malus.
+          </p>
+
+          <ol class="home-steps">
+            <li>
+              <span class="home-step-num">01</span>
+              <div>
+                <strong>Créez votre architecture</strong>
+                <span>Choisissez un modèle existant ou composez un réseau vierge couche par couche.</span>
+              </div>
+            </li>
+            <li>
+              <span class="home-step-num">02</span>
+              <div>
+                <strong>Entraînez-le en direct</strong>
+                <span>Observez ses décisions, ses scores et ses courbes de bonus et de malus.</span>
+              </div>
+            </li>
+            <li>
+              <span class="home-step-num">03</span>
+              <div>
+                <strong>Comparez vos expériences</strong>
+                <span>Confrontez différentes architectures et regardez-les jouer sur la page Jeu.</span>
+              </div>
+            </li>
+          </ol>
+
+          <div class="home-actions">
+            <button type="button" class="btn primary" id="btn-home-start">Créer ou choisir un modèle</button>
+            <button type="button" class="btn" id="btn-home-models">Voir les modèles</button>
+          </div>
+        </div>
+      </section>
+
       <!-- ================= PAGE ENTRAÎNEMENT ================= -->
-      <section id="page-train" class="page active">
-        <div class="stage">
+      <section id="page-train" class="page">
+        <!-- Étape 1 : affichée AVANT le plateau tant qu'aucun modèle n'a été choisi/créé -->
+        <section class="stage setup-stage" id="train-setup" aria-label="Choix du modèle d'entraînement">
+          <div class="setup-inner">
+            <div class="setup-head">
+              <span class="setup-kicker mono">Étape 1</span>
+              <h1 class="setup-title">Choisissez un modèle existant ou créez un réseau vierge</h1>
+              <p class="setup-sub muted">
+                Le plateau de jeu apparaîtra une fois votre choix validé. Pour un modèle vierge, vous définissez
+                librement le nombre de couches cachées et le nombre de neurones dans chacune.
+              </p>
+            </div>
+
+            <div class="seg-group setup-seg" role="group" aria-label="Origine du modèle">
+              <button type="button" class="seg-btn active" data-setup-mode="existing">Modèle existant</button>
+              <button type="button" class="seg-btn" data-setup-mode="new">Modèle vierge</button>
+            </div>
+
+            <!-- Choix 1 : Modèle existant -->
+            <div class="setup-panel" id="setup-existing-panel">
+              <label class="field-label" for="setup-model-select">Modèle enregistré</label>
+              <select id="setup-model-select" class="select"></select>
+              <p class="hint" id="setup-model-info">Chargement de la liste des modèles…</p>
+
+              <div class="setup-actions">
+                <button type="button" class="btn primary" id="btn-setup-load">Charger ce modèle</button>
+                <button type="button" class="btn" id="btn-setup-import">Importer un fichier JSON</button>
+              </div>
+            </div>
+
+            <!-- Choix 2 : Modèle vierge + architecture -->
+            <div class="setup-panel hidden" id="setup-new-panel">
+              <div class="arch-presets-head">
+                <span class="field-label">Forme du réseau (couches cachées)</span>
+                <div class="arch-presets" role="group" aria-label="Préréglages d'architecture">
+                  <button type="button" class="btn small arch-preset" data-preset="16">Petit (16)</button>
+                  <button type="button" class="btn small arch-preset" data-preset="64,48">Défaut (64, 48)</button>
+                  <button type="button" class="btn small arch-preset" data-preset="128,64">Large (128, 64)</button>
+                  <button type="button" class="btn small arch-preset" data-preset="32,32,32,16">4 couches (32, 32, 32, 16)</button>
+                </div>
+              </div>
+
+              <div class="arch-count-row">
+                <label class="field-label" for="arch-layer-count">Nombre de couches cachées</label>
+                <select id="arch-layer-count" class="select arch-count-select">
+                  <option value="1">1 couche</option>
+                  <option value="2" selected>2 couches</option>
+                  <option value="3">3 couches</option>
+                  <option value="4">4 couches</option>
+                  <option value="5">5 couches</option>
+                  <option value="6">6 couches</option>
+                </select>
+              </div>
+
+              <div class="arch-layers" id="arch-layers-list"></div>
+
+              <div class="arch-preview-box">
+                <div class="arch-preview-line">
+                  <span class="muted small-text">Entrées → couches cachées → sorties</span>
+                  <strong class="mono" id="arch-preview-dims">652 → 64 → 48 → 5</strong>
+                </div>
+                <div class="arch-preview-line">
+                  <span class="muted small-text">Poids et biais à apprendre</span>
+                  <strong class="mono" id="arch-preview-params">45 157</strong>
+                </div>
+                <div class="arch-bars" id="arch-bars" aria-hidden="true"></div>
+              </div>
+
+              <p class="field-feedback" id="arch-feedback">
+                Les 652 entrées (grille observée) et les 5 sorties (haut, bas, gauche, droite, attendre) sont fixes ;
+                vous choisissez uniquement les couches cachées (4 à 512 neurones par couche).
+              </p>
+
+              <div class="setup-actions">
+                <button type="button" class="btn primary" id="btn-setup-create">Créer ce modèle vierge</button>
+              </div>
+              <p class="hint">
+                Après création, donnez un nom à votre modèle puis lancez l’entraînement. Vous pourrez créer un autre réseau
+                d’une autre forme à tout moment et comparer leurs courbes dans l’onglet Modèles.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Plateau de jeu : masqué tant que l'étape 1 n'est pas validée -->
+        <div class="stage hidden" id="train-stage">
           <canvas id="train-canvas"></canvas>
           <div class="stage-badge" id="train-badge">EN PAUSE</div>
           <div class="stage-hud">
@@ -53,8 +183,11 @@
               <span class="tag tag-muted" id="model-state-tag">Non enregistré</span>
             </div>
 
-            <label class="field-label" for="train-model-select">Sélectionner un modèle</label>
+            <label class="field-label" for="train-model-select">Changer de modèle enregistré</label>
             <select id="train-model-select" class="select"></select>
+            <button type="button" class="btn small btn-block change-model-btn" id="btn-change-setup">
+              Nouveau réseau / choisir un autre point de départ
+            </button>
 
             <div class="field-block">
               <label class="field-label" for="model-name">Nom du modèle <span class="required">*</span></label>
@@ -74,8 +207,9 @@
             </div>
 
             <div class="model-summary">
-              <strong id="session-title">Nouveau modèle (vierge)</strong>
+              <strong id="session-title">Aucun modèle choisi</strong>
               <span id="session-sub">0 step · 0 épisode · record 0 case</span>
+              <span id="session-arch">652 → 64 → 48 → 5</span>
             </div>
 
             <p class="hint" id="train-status">
@@ -278,6 +412,7 @@
                     <input type="checkbox" id="compare-check-all" title="Tout sélectionner / tout désélectionner" aria-label="Tout sélectionner pour comparer" />
                   </th>
                   <th>Modèle</th>
+                  <th>Architecture</th>
                   <th class="num">Steps</th>
                   <th class="num">Épisodes</th>
                   <th class="num">Record</th>

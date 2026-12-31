@@ -77,7 +77,7 @@ function packMlp(mlp) {
 export function packAgentData(agent) {
   return {
     version: 1,
-    config: { ...agent.config },
+    config: { ...agent.config, hidden: Array.isArray(agent.config.hidden) ? agent.config.hidden.slice() : agent.config.hidden },
     steps: agent.steps,
     trainSteps: agent.trainSteps,
     epsilon: agent.epsilon,

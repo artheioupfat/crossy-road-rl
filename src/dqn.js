@@ -17,6 +17,42 @@ export const DEFAULT_DQN_CONFIG = {
   gradClip: 10.0,
 };
 
+// Bornes pédagogiques de l'architecture choisie par l'utilisateur (couches cachées).
+export const ARCH_LIMITS = {
+  minHiddenLayers: 1,
+  maxHiddenLayers: 6,
+  minNeurons: 4,
+  maxNeurons: 512,
+};
+
+export function normalizeHiddenSizes(hidden, fallback = DEFAULT_DQN_CONFIG.hidden) {
+  if (!Array.isArray(hidden) || hidden.length === 0) return fallback.slice();
+  const count = Math.max(
+    ARCH_LIMITS.minHiddenLayers,
+    Math.min(ARCH_LIMITS.maxHiddenLayers, hidden.length),
+  );
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const raw = Number(hidden[i]);
+    const fallbackVal = fallback[Math.min(i, fallback.length - 1)] ?? 64;
+    const val = Number.isFinite(raw) ? Math.round(raw) : fallbackVal;
+    out.push(Math.max(ARCH_LIMITS.minNeurons, Math.min(ARCH_LIMITS.maxNeurons, val)));
+  }
+  return out;
+}
+
+export function countParameters(dims) {
+  let total = 0;
+  for (let i = 1; i < dims.length; i++) {
+    total += dims[i - 1] * dims[i] + dims[i];
+  }
+  return total;
+}
+
+export function formatDims(dims, separator = ' → ') {
+  return dims.join(separator);
+}
+
 export class MLP {
   constructor(dims, rng) {
     this.dims = dims;
@@ -238,6 +274,7 @@ export class ReplayBuffer {
 export class DQNAgent {
   constructor(options = {}) {
     this.config = { ...DEFAULT_DQN_CONFIG, ...options };
+    this.config.hidden = normalizeHiddenSizes(this.config.hidden);
     this.rng = new RNG(options.seed ?? 42);
     this.actionDim = options.actionDim ?? 5;
     this.obsSize = options.obsSize ?? OBS_SIZE;
@@ -326,10 +363,14 @@ export class DQNAgent {
     return this.lastLoss;
   }
 
+  architectureDims() {
+    return this.policy.dims.slice();
+  }
+
   toJSON() {
     return {
       version: 1,
-      config: this.config,
+      config: { ...this.config, hidden: this.config.hidden.slice() },
       steps: this.steps,
       trainSteps: this.trainSteps,
       epsilon: this.epsilon,
@@ -341,7 +382,8 @@ export class DQNAgent {
   static fromJSON(data, options = {}) {
     const agent = new DQNAgent({ ...data.config, ...options });
     agent.policy = MLP.fromJSON(data.policy);
-    agent.target = MLP.fromJSON(data.target);
+    agent.target = data.target ? MLP.fromJSON(data.target) : MLP.fromJSON(data.policy);
+    agent.config.hidden = agent.policy.dims.slice(1, -1);
     agent.steps = data.steps ?? 0;
     agent.trainSteps = data.trainSteps ?? 0;
     agent.epsilon = data.epsilon ?? agent.config.epsilonEnd;

@@ -10,8 +10,23 @@ import {
   ACTION_DOWN,
   ACTION_WAIT,
 } from '../src/game.js';
-import { DQNAgent, DEFAULT_DQN_CONFIG } from '../src/dqn.js';
+import {
+  DQNAgent,
+  DEFAULT_DQN_CONFIG,
+  ARCH_LIMITS,
+  normalizeHiddenSizes,
+  countParameters,
+  formatDims,
+} from '../src/dqn.js';
 import { HeuristicAgent } from '../src/agents.js';
+import {
+  initStorage,
+  saveModel,
+  loadModel,
+  recordToExportJson,
+  parseImportedModel,
+  deleteModel,
+} from '../src/storage.js';
 
 const approx = (a, b, eps = 1e-9) =>
   assert.ok(Math.abs(a - b) <= eps, `attendu ${b} (±${eps}), reçu ${a}`);
@@ -136,4 +151,84 @@ test('Agent de démonstration (heuristique) : produit toujours une action valide
     assert.ok(Number.isInteger(a) && a >= 0 && a <= 4);
     game.step(a);
   }
+});
+
+test('Architecture personnalisable : limites, normalisation et nombre de paramètres', () => {
+  assert.equal(ARCH_LIMITS.minHiddenLayers, 1);
+  assert.equal(ARCH_LIMITS.maxHiddenLayers, 6);
+  assert.equal(ARCH_LIMITS.minNeurons, 4);
+  assert.equal(ARCH_LIMITS.maxNeurons, 512);
+
+  assert.deepEqual(normalizeHiddenSizes(null), [64, 48]);
+  assert.deepEqual(normalizeHiddenSizes([]), [64, 48]);
+  assert.deepEqual(normalizeHiddenSizes([2, 1000, 32.6]), [4, 512, 33]);
+  assert.deepEqual(normalizeHiddenSizes([8, 8, 8, 8, 8, 8, 8, 8]), [8, 8, 8, 8, 8, 8]);
+
+  assert.equal(countParameters([652, 64, 48, 5]), 45_157);
+  assert.equal(countParameters([652, 16, 5]), 652 * 16 + 16 + 16 * 5 + 5);
+  assert.equal(formatDims([652, 16, 5]), '652 → 16 → 5');
+});
+
+test('DQN multi-architectures : création, rétropropagation et sérialisation pour 1 à 6 couches', () => {
+  const configs = [[16], [32], [24, 12], [32, 24, 16], [16, 16, 16, 16], [12, 12, 12, 12, 12], [64, 32, 16, 8, 8, 4]];
+  for (const hidden of configs) {
+    const agent = new DQNAgent({ hidden, minReplay: 16, batchSize: 8, capacity: 500, seed: 7 });
+    const expectedDims = [652, ...hidden, 5];
+    assert.deepEqual(agent.architectureDims(), expectedDims);
+    assert.equal(agent.policy.W.length, hidden.length + 1);
+    assert.equal(countParameters(agent.policy.dims), countParameters(expectedDims));
+
+    const wBefore = agent.policy.W[0][0];
+    let loss = null;
+    let seed = 123;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 120; i++) {
+      const obs = new Float32Array(652).map(() => nextRand());
+      const next = new Float32Array(652).map(() => nextRand());
+      agent.remember(obs, i % 5, (i % 7) - 2, next, i % 11 === 0);
+      if (i > 20) {
+        const l = agent.trainStep();
+        if (l !== null) loss = l;
+      }
+    }
+    assert.ok(loss !== null && Number.isFinite(loss), `loss finie pour ${JSON.stringify(hidden)}`);
+    assert.notEqual(agent.policy.W[0][0], wBefore, 'les poids de la 1re couche ont été mis à jour');
+
+    const act = agent.selectAction(new Float32Array(652), 0);
+    assert.ok(Number.isInteger(act) && act >= 0 && act < 5);
+
+    const restored = DQNAgent.fromJSON(JSON.parse(JSON.stringify(agent.toJSON())));
+    assert.deepEqual(restored.architectureDims(), expectedDims);
+    assert.deepEqual(restored.config.hidden, hidden);
+    assert.deepEqual(Array.from(restored.policy.W[0]), Array.from(agent.policy.W[0]));
+  }
+});
+
+test('Persistance et export/import conservent une architecture personnalisée', async () => {
+  await initStorage();
+  const hidden = [28, 14, 6];
+  const agent = new DQNAgent({ hidden, seed: 5 });
+  agent.steps = 123;
+  saveModel('arch-custom-test', agent, { bestScore: 3, episodes: 4 });
+
+  const loaded = loadModel('arch-custom-test');
+  assert.ok(loaded, 'modèle retrouvé dans le stockage');
+  assert.deepEqual(loaded.agent.architectureDims(), [652, ...hidden, 5]);
+  assert.deepEqual(loaded.agent.config.hidden, hidden);
+  assert.equal(loaded.agent.steps, 123);
+  assert.deepEqual(Array.from(loaded.agent.policy.W[1]), Array.from(agent.policy.W[1]));
+
+  const exported = recordToExportJson(loaded.record);
+  const parsed = parseImportedModel(JSON.stringify(exported), 'fallback');
+  assert.deepEqual(parsed.agent.architectureDims(), [652, ...hidden, 5]);
+  assert.deepEqual(parsed.agent.config.hidden, hidden);
+  assert.deepEqual(
+    Array.from(parsed.agent.policy.W[0]),
+    Array.from(agent.policy.W[0]),
+  );
+
+  deleteModel('arch-custom-test');
 });

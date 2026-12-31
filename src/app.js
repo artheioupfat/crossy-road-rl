@@ -6,9 +6,17 @@ import {
   ACTION_RIGHT,
   ACTION_WAIT,
   REWARD_RULES,
+  OBS_SIZE,
 } from './game.js';
 import { CanvasRenderer } from './renderer.js';
-import { DQNAgent, DEFAULT_DQN_CONFIG } from './dqn.js';
+import {
+  DQNAgent,
+  DEFAULT_DQN_CONFIG,
+  ARCH_LIMITS,
+  normalizeHiddenSizes,
+  countParameters,
+  formatDims,
+} from './dqn.js';
 import { HeuristicAgent, getCustomAgent, setCustomAgent } from './agents.js';
 import {
   initStorage,
@@ -39,12 +47,30 @@ const els = {
   nav: $('nav'),
   activeModelLabel: $('active-model-label'),
 
+  trainSetup: $('train-setup'),
+  trainStage: $('train-stage'),
+  setupModelSelect: $('setup-model-select'),
+  setupModelInfo: $('setup-model-info'),
+  btnSetupLoad: $('btn-setup-load'),
+  btnSetupImport: $('btn-setup-import'),
+  btnSetupCreate: $('btn-setup-create'),
+  setupExistingPanel: $('setup-existing-panel'),
+  setupNewPanel: $('setup-new-panel'),
+  archLayerCount: $('arch-layer-count'),
+  archLayersList: $('arch-layers-list'),
+  archPreviewDims: $('arch-preview-dims'),
+  archPreviewParams: $('arch-preview-params'),
+  archFeedback: $('arch-feedback'),
+  archBars: $('arch-bars'),
+
   trainCanvas: $('train-canvas'),
   trainBadge: $('train-badge'),
   hudTrainScore: $('hud-train-score'),
   hudTrainBest: $('hud-train-best'),
   hudTrainEps: $('hud-train-eps'),
   trainModelSelect: $('train-model-select'),
+  btnChangeSetup: $('btn-change-setup'),
+  sessionArch: $('session-arch'),
   modelStateTag: $('model-state-tag'),
   modelName: $('model-name'),
   nameFeedback: $('name-feedback'),
@@ -125,6 +151,7 @@ const els = {
 };
 
 const NEW_MODEL_OPTION = '__new__';
+const ACTION_COUNT = 5;
 const PLAY_HUMAN_VALUE = 'mode:human';
 const PLAY_DEMO_VALUE = 'demo:heuristic';
 const PLAY_SESSION_VALUE = 'session:current';
@@ -192,7 +219,12 @@ setStorageErrorHandler((err) => {
 // ------------------------------------------------------------------------------
 // État global (déclaré avant tout appel de fonction d'initialisation)
 // ------------------------------------------------------------------------------
-let activePage = 'train';
+let activePage = 'home';
+// Tant que false, le plateau d'entraînement reste caché derrière l'étape 1
+// (choix entre un modèle existant et un réseau vierge dont on définit l'architecture).
+let trainSetupConfirmed = false;
+let setupMode = 'new'; // 'existing' | 'new'
+let archDraft = DEFAULT_DQN_CONFIG.hidden.slice();
 let training = false;
 let stepsPerSecond = Number(els.speedSlider.value) || 200;
 
@@ -309,11 +341,15 @@ function setNameFeedback(text, kind = '') {
 }
 
 function updateHeaderLabel() {
-  if (activePage === 'play') {
+  if (activePage === 'home') {
+    els.activeModelLabel.textContent = '—';
+  } else if (activePage === 'play') {
     els.activeModelLabel.textContent =
       playMode === 'human' ? 'Manuel (clavier)' : (playAgentLabel ?? 'IA');
+  } else if (activePage === 'train' && !trainSetupConfirmed) {
+    els.activeModelLabel.textContent = 'Aucun modèle choisi';
   } else {
-    els.activeModelLabel.textContent = trainAgentName ?? 'Aucun (non nommé)';
+    els.activeModelLabel.textContent = trainAgentName ?? 'Nouveau (non nommé)';
   }
 }
 
@@ -340,6 +376,7 @@ function validateNewName(raw) {
 }
 
 function canStartTraining() {
+  if (!trainSetupConfirmed) return false;
   if (training) return true;
   if (trainAgentName !== null) return true;
   return validateNewName(els.modelName.value).ok;
@@ -349,7 +386,12 @@ function refreshTrainControls() {
   const canStart = canStartTraining();
   els.btnToggleTrain.disabled = !canStart;
 
-  if (training) {
+  if (!trainSetupConfirmed) {
+    els.btnToggleTrain.textContent = "Démarrer l'entraînement";
+    els.btnToggleTrain.title = 'Validez d’abord l’étape 1 (modèle existant ou modèle vierge).';
+    els.pauseStatus.textContent =
+      'Étape 1 : choisissez un modèle existant ou créez un réseau vierge pour afficher le plateau.';
+  } else if (training) {
     els.btnToggleTrain.textContent = 'Mettre en pause';
     els.btnToggleTrain.title = '';
     els.pauseStatus.textContent = `Entraînement en cours sur « ${trainAgentName} » · sauvegarde auto (2 s) · pause auto en quittant la page.`;
@@ -403,7 +445,9 @@ function updateTrainIdentityUi() {
     els.modelStateTag.classList.add('tag-muted');
     els.modelName.readOnly = false;
     els.modelName.title = 'Choisissez un nom unique pour ce modèle';
-    els.sessionTitle.textContent = 'Nouveau modèle (non enregistré)';
+    els.sessionTitle.textContent = trainSetupConfirmed
+      ? 'Nouveau modèle vierge (non enregistré)'
+      : 'Aucun modèle choisi';
     refreshNameFeedbackForInput();
   }
 
@@ -427,9 +471,22 @@ function refreshNameFeedbackForInput() {
   }
 }
 
+function getRecordDims(record) {
+  if (Array.isArray(record?.data?.policy?.dims)) return record.data.policy.dims.slice();
+  const hidden = normalizeHiddenSizes(record?.data?.config?.hidden);
+  return [OBS_SIZE, ...hidden, ACTION_COUNT];
+}
+
+function formatArchLine(dims) {
+  return `${formatDims(dims)} · ${fmt(countParameters(dims))} poids`;
+}
+
 function refreshModelSummary() {
   els.sessionSub.textContent =
     `${fmt(trainAgent.steps)} steps · ${fmt(trainEpisodes)} épisodes · record ${trainBest} cases`;
+  els.sessionArch.textContent = trainSetupConfirmed
+    ? formatArchLine(trainAgent.architectureDims())
+    : 'Aucune architecture sélectionnée';
   if (trainAgentName !== null && lastSavedAt) {
     setTrainStatus(
       `Sauvegarde automatique active · dernier enregistrement à ${formatTime(lastSavedAt)} (${fmt(lastSavedSteps)} steps).`,
@@ -482,10 +539,10 @@ function bindNewModelName(name) {
 }
 
 // ------------------------------------------------------------------------------
-// Navigation entre les 3 pages
+// Navigation entre les 4 pages (Accueil, Entraînement, Jeu, Modèles)
 // ------------------------------------------------------------------------------
 function setPage(page) {
-  if (!['train', 'play', 'models'].includes(page)) return;
+  if (!['home', 'train', 'play', 'models'].includes(page)) return;
 
   // Quitter la page Entraînement met automatiquement l'entraînement en pause et le sauvegarde.
   if (activePage === 'train' && page !== 'train') {
@@ -506,6 +563,7 @@ function setPage(page) {
   for (const tab of els.nav.querySelectorAll('.nav-tab')) {
     tab.classList.toggle('active', tab.dataset.page === page);
   }
+  $('page-home').classList.toggle('active', page === 'home');
   $('page-train').classList.toggle('active', page === 'train');
   $('page-play').classList.toggle('active', page === 'play');
   $('page-models').classList.toggle('active', page === 'models');
@@ -513,15 +571,19 @@ function setPage(page) {
   requestAnimationFrame(() => {
     if (page === 'train') {
       refreshTrainModelSelect();
+      refreshTrainBoardVisibility();
+      refreshSetupModelSelect();
       refreshTrainStats();
       refreshTrainControls();
-      trainRenderer.resize();
-      drawChart();
-      drawRewardChart();
-      refreshRewardStats();
+      if (trainSetupConfirmed) {
+        trainRenderer.resize();
+        drawChart();
+        drawRewardChart();
+        refreshRewardStats();
+      }
     } else if (page === 'play') {
       playRenderer.resize();
-    } else {
+    } else if (page === 'models') {
       renderModelsPage();
       drawCompareChart();
     }
@@ -533,6 +595,314 @@ els.nav.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-page]');
   if (btn) setPage(btn.dataset.page);
 });
+
+$('btn-home-start').addEventListener('click', () => setPage('train'));
+$('btn-home-models').addEventListener('click', () => setPage('models'));
+
+// ------------------------------------------------------------------------------
+// Étape 1 de l'onglet Entraînement : modèle existant ou réseau vierge configurable
+// ------------------------------------------------------------------------------
+function refreshTrainBoardVisibility() {
+  const showBoard = Boolean(trainSetupConfirmed);
+  els.trainSetup.classList.toggle('hidden', showBoard);
+  els.trainStage.classList.toggle('hidden', !showBoard);
+  refreshTrainControls();
+  refreshModelSummary();
+  updateHeaderLabel();
+  if (showBoard && activePage === 'train') {
+    trainRenderer.resize();
+  }
+}
+
+function setSetupMode(mode) {
+  setupMode = mode === 'new' ? 'new' : 'existing';
+  document.querySelectorAll('.seg-btn[data-setup-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.setupMode === setupMode);
+  });
+  els.setupExistingPanel.classList.toggle('hidden', setupMode !== 'existing');
+  els.setupNewPanel.classList.toggle('hidden', setupMode !== 'new');
+  if (setupMode === 'existing') refreshSetupModelSelect();
+  else updateArchPreview();
+}
+
+function openTrainSetup(preferredMode = null) {
+  setTraining(false);
+  if (trainAgentName !== null) {
+    persistCurrentTraining({ silent: true });
+    flushStorage();
+  }
+  trainSetupConfirmed = false;
+  const mode =
+    preferredMode ?? (listModels().length > 0 ? 'existing' : 'new');
+  setSetupMode(mode);
+  refreshTrainBoardVisibility();
+  updateTrainIdentityUi();
+  setTrainStatus(
+    'Étape 1 : choisissez un modèle existant ou créez un réseau vierge pour afficher le plateau.',
+  );
+}
+
+function updateSetupExistingInfo() {
+  const models = listModels();
+  els.btnSetupLoad.disabled = models.length === 0;
+  if (!models.length) {
+    els.setupModelInfo.textContent =
+      'Aucun modèle enregistré pour le moment. Créez un modèle vierge (onglet ci-dessus) ou importez un fichier JSON.';
+    return;
+  }
+  const rec = getModel(els.setupModelSelect.value) ?? models[0];
+  if (rec) {
+    const dims = getRecordDims(rec);
+    els.setupModelInfo.textContent =
+      `${formatArchLine(dims)} · ${fmt(rec.steps)} steps · ${fmt(rec.episodes)} épisodes · record ${rec.bestScore} cases.`;
+  }
+}
+
+function refreshSetupModelSelect() {
+  const models = listModels();
+  const previous = els.setupModelSelect.value;
+  els.setupModelSelect.replaceChildren();
+
+  for (const m of models) {
+    const opt = document.createElement('option');
+    opt.value = m.name;
+    opt.textContent = `${m.name} (${formatDims(getRecordDims(m), '→')}, record ${m.bestScore})`;
+    els.setupModelSelect.appendChild(opt);
+  }
+
+  if (models.length) {
+    const keep =
+      previous && models.some((m) => m.name === previous)
+        ? previous
+        : trainAgentName && models.some((m) => m.name === trainAgentName)
+          ? trainAgentName
+          : models[0].name;
+    els.setupModelSelect.value = keep;
+  }
+  updateSetupExistingInfo();
+}
+
+function confirmExistingModelFromSetup() {
+  const name = els.setupModelSelect.value;
+  if (!name) return;
+
+  // Sauvegarde du modèle sortant AVANT lecture disque, pour ne perdre aucun step
+  // (y compris lorsqu'on recharge le modèle qui était déjà en mémoire).
+  setTraining(false);
+  if (trainAgentName !== null) {
+    persistCurrentTraining({ silent: true });
+    flushStorage();
+  }
+
+  const loaded = loadModel(name);
+  if (!loaded) {
+    showToast(`Modèle « ${name} » introuvable.`, true);
+    refreshSetupModelSelect();
+    return;
+  }
+
+  applyAgentToTraining(loaded.agent, loaded.record.name, loaded.record);
+  trainSetupConfirmed = true;
+  els.modelName.value = loaded.record.name;
+  updateTrainIdentityUi();
+  refreshTrainBoardVisibility();
+  drawChart();
+  drawRewardChart();
+  setTrainStatus(
+    `Modèle « ${loaded.record.name} » chargé — architecture ${formatDims(loaded.agent.architectureDims())}. Prêt à l’entraînement.`,
+  );
+  showToast(`Modèle « ${loaded.record.name} » chargé (${formatDims(loaded.agent.architectureDims(), '→')}).`);
+}
+
+// -- Concepteur d'architecture (couches cachées et neurones par couche) ---------
+const ARCH_FEEDBACK_DEFAULT =
+  `Les ${OBS_SIZE} entrées (grille observée) et les ${ACTION_COUNT} sorties (haut, bas, gauche, droite, attendre) sont fixes ; ` +
+  `vous choisissez uniquement les couches cachées (${ARCH_LIMITS.minNeurons} à ${ARCH_LIMITS.maxNeurons} neurones par couche).`;
+
+function syncArchDraftFromDom() {
+  const inputs = Array.from(els.archLayersList.querySelectorAll('.arch-neuron-input'));
+  if (inputs.length) {
+    archDraft = inputs.map((inp) => inp.value);
+  }
+}
+
+function readValidLayerValues() {
+  const inputs = Array.from(els.archLayersList.querySelectorAll('.arch-neuron-input'));
+  const values = [];
+  let errorMsg = '';
+  for (const inp of inputs) {
+    const raw = String(inp.value).trim();
+    const n = Number(raw);
+    const ok =
+      raw !== '' &&
+      Number.isInteger(n) &&
+      n >= ARCH_LIMITS.minNeurons &&
+      n <= ARCH_LIMITS.maxNeurons;
+    inp.classList.toggle('invalid', !ok);
+    if (!ok && !errorMsg) {
+      errorMsg = `« ${inp.value || 'vide'} » n’est pas valide : chaque couche doit avoir un nombre entier de neurones entre ${ARCH_LIMITS.minNeurons} et ${ARCH_LIMITS.maxNeurons}.`;
+    }
+    values.push(ok ? n : Math.max(0, Math.round(n) || 0));
+  }
+  return { ok: errorMsg === '' && values.length >= 1, hidden: values, errorMsg };
+}
+
+function renderArchBars(dims) {
+  els.archBars.replaceChildren();
+  const maxDim = Math.max(...dims, 1);
+  dims.forEach((d, i) => {
+    const isFixed = i === 0 || i === dims.length - 1;
+    const label = i === 0 ? 'Entrée' : i === dims.length - 1 ? 'Sortie' : `Couche ${i}`;
+    const row = make('div', `arch-bar-row${isFixed ? ' is-fixed' : ''}`);
+    row.appendChild(make('span', '', label));
+    const track = make('div', 'arch-track');
+    const fill = make('span', 'arch-fill');
+    fill.style.width = `${Math.max(2, (d / maxDim) * 100).toFixed(2)}%`;
+    track.appendChild(fill);
+    row.appendChild(track);
+    row.appendChild(make('span', 'num', String(d)));
+    els.archBars.appendChild(row);
+  });
+}
+
+function updateArchPreview() {
+  const v = readValidLayerValues();
+  archDraft = Array.from(els.archLayersList.querySelectorAll('.arch-neuron-input')).map((i) => i.value);
+
+  // Barres de proportion dans chaque ligne de couche
+  els.archLayersList.querySelectorAll('.arch-layer-row').forEach((row, idx) => {
+    const fill = row.querySelector('.arch-fill');
+    const val = Math.max(0, Number(archDraft[idx]) || 0);
+    if (fill) fill.style.width = `${Math.min(100, (val / ARCH_LIMITS.maxNeurons) * 100).toFixed(2)}%`;
+  });
+
+  // Surlignage du préréglage correspondant
+  document.querySelectorAll('.arch-preset').forEach((btn) => {
+    const p = btn.dataset.preset.split(',').map(Number);
+    const same =
+      v.ok &&
+      p.length === v.hidden.length &&
+      p.every((n, i) => n === v.hidden[i]);
+    btn.classList.toggle('active', same);
+  });
+
+  const dims = [OBS_SIZE, ...v.hidden, ACTION_COUNT];
+  els.archPreviewDims.textContent = formatDims(dims);
+  els.archPreviewParams.textContent = v.ok ? fmt(countParameters(dims)) : '—';
+  els.btnSetupCreate.disabled = !v.ok;
+
+  if (v.ok) {
+    els.archFeedback.textContent = ARCH_FEEDBACK_DEFAULT;
+    els.archFeedback.classList.remove('error');
+    renderArchBars(dims);
+  } else {
+    els.archFeedback.textContent = v.errorMsg;
+    els.archFeedback.classList.add('error');
+  }
+}
+
+function renderArchEditor() {
+  els.archLayersList.replaceChildren();
+  archDraft.forEach((val, i) => {
+    const row = make('div', 'arch-layer-row');
+    const label = make('label', 'arch-layer-label', `Couche cachée ${i + 1}`);
+    const inputId = `arch-neurons-${i}`;
+    label.setAttribute('for', inputId);
+
+    const controls = make('div', 'arch-layer-controls');
+    const input = make('input', 'num-input arch-neuron-input');
+    input.type = 'number';
+    input.id = inputId;
+    input.min = String(ARCH_LIMITS.minNeurons);
+    input.max = String(ARCH_LIMITS.maxNeurons);
+    input.step = '1';
+    input.value = String(val);
+    input.dataset.layerIndex = String(i);
+    input.setAttribute('aria-label', `Neurones de la couche cachée ${i + 1}`);
+    input.addEventListener('input', updateArchPreview);
+    controls.appendChild(input);
+    controls.appendChild(make('span', 'arch-neuron-unit', 'neurones'));
+
+    const track = make('div', 'arch-track');
+    track.setAttribute('aria-hidden', 'true');
+    track.appendChild(make('span', 'arch-fill'));
+    row.append(label, controls, track);
+    els.archLayersList.appendChild(row);
+  });
+  updateArchPreview();
+}
+
+function setArchDraft(sizes) {
+  archDraft = normalizeHiddenSizes(sizes).slice();
+  els.archLayerCount.value = String(archDraft.length);
+  renderArchEditor();
+}
+
+els.archLayerCount.addEventListener('change', () => {
+  syncArchDraftFromDom();
+  const target = Math.max(
+    ARCH_LIMITS.minHiddenLayers,
+    Math.min(ARCH_LIMITS.maxHiddenLayers, Number(els.archLayerCount.value) || 2),
+  );
+  const next = [];
+  for (let i = 0; i < target; i++) {
+    const existing = Number(archDraft[i]);
+    next.push(Number.isFinite(existing) && archDraft[i] !== '' ? existing : (archDraft[i - 1] || 64));
+  }
+  archDraft = next;
+  renderArchEditor();
+});
+
+document.querySelectorAll('.arch-preset').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setArchDraft(btn.dataset.preset.split(',').map(Number));
+  });
+});
+
+document.querySelectorAll('.seg-btn[data-setup-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => setSetupMode(btn.dataset.setupMode));
+});
+
+els.setupModelSelect.addEventListener('change', updateSetupExistingInfo);
+els.btnSetupLoad.addEventListener('click', confirmExistingModelFromSetup);
+els.btnSetupImport.addEventListener('click', () => els.btnImport.click());
+$('btn-setup-create').addEventListener('click', confirmNewModelFromSetup);
+els.btnChangeSetup.addEventListener('click', () => openTrainSetup());
+
+function confirmNewModelFromSetup() {
+  updateArchPreview();
+  const v = readValidLayerValues();
+  if (!v.ok) return;
+
+  setTraining(false);
+  if (trainAgentName !== null) {
+    persistCurrentTraining({ silent: true });
+    flushStorage();
+  }
+
+  const hidden = v.hidden.slice();
+  const agent = new DQNAgent({ hidden });
+  applyAgentToTraining(agent, null, {
+    bestScore: 0,
+    totalDistance: 0,
+    episodes: 0,
+    scoreHistory: [],
+    rewardHistory: [],
+  });
+  trainSetupConfirmed = true;
+  els.modelName.value = '';
+  updateTrainIdentityUi();
+  refreshTrainBoardVisibility();
+  drawChart();
+  drawRewardChart();
+
+  const dims = agent.architectureDims();
+  setTrainStatus(
+    `Modèle vierge créé (${formatDims(dims)}) — ${fmt(countParameters(dims))} poids aléatoires. Donnez un nom au modèle pour lancer l’entraînement.`,
+  );
+  showToast(`Réseau vierge créé : ${formatDims(dims, '→')}`);
+  els.modelName.focus();
+}
 
 // ------------------------------------------------------------------------------
 // Sélection et cycle de vie du modèle d'entraînement
@@ -549,7 +919,7 @@ function refreshTrainModelSelect() {
 
   const optNew = document.createElement('option');
   optNew.value = NEW_MODEL_OPTION;
-  optNew.textContent = 'Nouveau modèle (vierge)';
+  optNew.textContent = 'Créer un modèle vierge (choisir l’architecture)…';
   els.trainModelSelect.appendChild(optNew);
 
   if (models.length) {
@@ -598,11 +968,17 @@ function applyAgentToTraining(agent, name, meta = {}) {
 
 // Sauvegarde le modèle sortant, met en pause et bascule sur la sélection demandée.
 function selectTrainingModel(value) {
-  if (value === trainAgentName && value !== NEW_MODEL_OPTION) {
-    refreshTrainModelSelect();
+  if (value === NEW_MODEL_OPTION) {
+    // Créer un modèle vierge passe toujours par le choix de l'architecture AVANT le plateau.
+    openTrainSetup('new');
     return;
   }
-  if (value === NEW_MODEL_OPTION && trainAgentName === null && trainAgent.steps === 0) {
+
+  if (value === trainAgentName) {
+    if (!trainSetupConfirmed) {
+      trainSetupConfirmed = true;
+      refreshTrainBoardVisibility();
+    }
     refreshTrainModelSelect();
     return;
   }
@@ -613,20 +989,6 @@ function selectTrainingModel(value) {
     flushStorage();
   }
 
-  if (value === NEW_MODEL_OPTION) {
-    applyAgentToTraining(new DQNAgent(), null, {
-      bestScore: 0,
-      totalDistance: 0,
-      episodes: 0,
-      scoreHistory: [],
-      rewardHistory: [],
-    });
-    els.modelName.value = '';
-    updateTrainIdentityUi();
-    setTrainStatus('Nouveau modèle vierge (statistiques à 0). Donnez-lui un nom pour pouvoir démarrer.');
-    return;
-  }
-
   const loaded = loadModel(value);
   if (!loaded) {
     showToast(`Modèle « ${value} » introuvable.`, true);
@@ -635,10 +997,12 @@ function selectTrainingModel(value) {
   }
 
   applyAgentToTraining(loaded.agent, loaded.record.name, loaded.record);
+  trainSetupConfirmed = true;
   els.modelName.value = loaded.record.name;
   updateTrainIdentityUi();
+  refreshTrainBoardVisibility();
   setTrainStatus(
-    `Modèle « ${loaded.record.name} » chargé (enregistré le ${formatDate(loaded.record.savedAt)}) — sauvegarde auto active.`,
+    `Modèle « ${loaded.record.name} » chargé (${formatDims(loaded.agent.architectureDims())}, enregistré le ${formatDate(loaded.record.savedAt)}) — sauvegarde auto active.`,
   );
 }
 
@@ -698,6 +1062,10 @@ function setTraining(on) {
   const next = Boolean(on);
 
   if (next && !training) {
+    if (!trainSetupConfirmed) {
+      openTrainSetup();
+      return;
+    }
     // On ne peut JAMAIS lancer un entraînement sans modèle identifié par un nom.
     if (trainAgentName === null) {
       const v = validateNewName(els.modelName.value);
@@ -822,9 +1190,11 @@ function handleModelTrashed(name) {
       rewardHistory: [],
     });
     els.modelName.value = '';
+    trainSetupConfirmed = false;
     updateTrainIdentityUi();
+    openTrainSetup();
     setTrainStatus(
-      `Le modèle « ${name} » a été placé dans la corbeille. Sélectionnez un autre modèle ou nommez un nouveau modèle.`,
+      `Le modèle « ${name} » a été placé dans la corbeille. Choisissez un autre modèle ou créez un réseau vierge à l’étape 1.`,
     );
   }
   refreshTrainModelSelect();
@@ -881,7 +1251,15 @@ els.fileImport.addEventListener('change', async () => {
     const record = saveModel(targetName, parsed.agent, parsed.meta);
     await flushStorage();
     applyAgentToTraining(parsed.agent, record.name, record);
-    setTrainStatus(`Modèle importé : « ${record.name} » (${fmt(record.steps)} steps) — sauvegarde auto active.`);
+    trainSetupConfirmed = true;
+    els.modelName.value = record.name;
+    updateTrainIdentityUi();
+    refreshTrainBoardVisibility();
+    drawChart();
+    drawRewardChart();
+    setTrainStatus(
+      `Modèle importé : « ${record.name} » (${fmt(record.steps)} steps, ${formatDims(parsed.agent.architectureDims())}) — sauvegarde auto active.`,
+    );
     showToast(
       targetName !== cleanModelName(parsed.name)
         ? `Importé sous « ${record.name} » (le nom « ${cleanModelName(parsed.name)} » existait déjà).`
@@ -927,7 +1305,7 @@ function refreshPlayActorSelect() {
   const optSession = document.createElement('option');
   optSession.value = PLAY_SESSION_VALUE;
   optSession.textContent = `Session d’entraînement actuelle (${fmt(trainAgent.steps)} steps)`;
-  groupOther.appendChild(optSession);
+  if (trainSetupConfirmed) groupOther.appendChild(optSession);
 
   const custom = getCustomAgent();
   if (custom) {
@@ -973,13 +1351,17 @@ function applyPlayActor(value) {
         'Politique heuristique intégrée (agents.js) : joue sans entraînement préalable.';
       els.playModelInfo.textContent = 'Heuristique de démonstration · règles fixes de survie';
     } else if (value === PLAY_SESSION_VALUE) {
+      if (!trainSetupConfirmed) {
+        applyPlayActor(PLAY_HUMAN_VALUE);
+        return;
+      }
       playAgent = DQNAgent.fromJSON(trainAgent.toJSON());
       playAgentLabel = trainAgentName ? `${trainAgentName} (session)` : 'Session en cours';
       playModelBest = trainBest;
       els.playModeHelp.textContent =
         'Le réseau actuellement en mémoire dans l’onglet Entraînement joue (copie isolée, ε = 0).';
       els.playModelInfo.textContent =
-        `${fmt(trainAgent.steps)} steps · record ${trainBest} cases · clone de la session en cours`;
+        `${formatDims(playAgent.architectureDims())} · ${fmt(trainAgent.steps)} steps · record ${trainBest} cases`;
     } else if (value.startsWith('model:')) {
       const name = value.slice(6);
       const loaded = loadModel(name);
@@ -994,7 +1376,7 @@ function applyPlayActor(value) {
       els.playModeHelp.textContent =
         'Le modèle enregistré sélectionné contrôle le poulet (politique greedy, ε = 0).';
       els.playModelInfo.textContent =
-        `${fmt(loaded.record.steps)} steps · record ${playModelBest} cases · enregistré ${formatDate(loaded.record.savedAt)}`;
+        `${formatDims(playAgent.architectureDims())} · record ${playModelBest} cases · ${fmt(loaded.record.steps)} steps`;
     } else if (value === PLAY_CUSTOM_VALUE) {
       const custom = getCustomAgent();
       if (!custom) {
@@ -1257,6 +1639,11 @@ function renderModelsTable() {
     }
     tr.appendChild(tdName);
 
+    const dims = getRecordDims(m);
+    const tdArch = make('td', 'mono arch-cell', formatDims(dims, '→'));
+    tdArch.title = `${formatDims(dims)} · ${fmt(countParameters(dims))} poids`;
+    tr.appendChild(tdArch);
+
     tr.appendChild(make('td', 'num', fmt(m.steps)));
     tr.appendChild(make('td', 'num', fmt(m.episodes)));
     tr.appendChild(make('td', 'num', m.bestScore ?? 0));
@@ -1318,15 +1705,16 @@ function updateModelsTableValuesInPlace() {
     const m = getModel(tr.dataset.modelName);
     if (!m) continue;
     const cells = tr.querySelectorAll('td');
-    // Indices : 0=check, 1=nom, 2=steps, 3=ep, 4=record, 5=moy, 6=dist, 7=eps, 8=date, 9=actions
-    if (cells.length < 10) continue;
-    cells[2].textContent = fmt(m.steps);
-    cells[3].textContent = fmt(m.episodes);
-    cells[4].textContent = String(m.bestScore ?? 0);
-    cells[5].textContent = averageOfLast20(m.scoreHistory).toFixed(1);
-    cells[6].textContent = fmt(m.totalDistance);
-    cells[7].textContent = Number(m.epsilon ?? 0).toFixed(2);
-    cells[8].textContent = formatDate(m.savedAt);
+    // Indices : 0=check, 1=nom, 2=arch, 3=steps, 4=ep, 5=record, 6=moy, 7=dist, 8=eps, 9=date, 10=actions
+    if (cells.length < 11) continue;
+    cells[2].textContent = formatDims(getRecordDims(m), '→');
+    cells[3].textContent = fmt(m.steps);
+    cells[4].textContent = fmt(m.episodes);
+    cells[5].textContent = String(m.bestScore ?? 0);
+    cells[6].textContent = averageOfLast20(m.scoreHistory).toFixed(1);
+    cells[7].textContent = fmt(m.totalDistance);
+    cells[8].textContent = Number(m.epsilon ?? 0).toFixed(2);
+    cells[9].textContent = formatDate(m.savedAt);
   }
 }
 
@@ -1371,6 +1759,12 @@ function renderCompareSection() {
   els.compareThead.appendChild(headRow);
 
   const metrics = [
+    {
+      label: 'Architecture',
+      get: () => 0,
+      fmt: (_v, m) => formatDims(getRecordDims(m)),
+      best: null,
+    },
     { label: 'Steps', get: (m) => m.steps ?? 0, fmt: fmt, best: 'max' },
     { label: 'Épisodes', get: (m) => m.episodes ?? 0, fmt: fmt, best: 'max' },
     { label: 'Record (cases)', get: (m) => m.bestScore ?? 0, fmt: (v) => String(v), best: 'max' },
@@ -2025,7 +2419,7 @@ function frame(now) {
 
   const stepInterval = 1000 / Math.max(20, stepsPerSecond);
   const maxStepsPerFrame = Math.max(2, Math.ceil(stepsPerSecond / 12));
-  if (training) {
+  if (training && trainSetupConfirmed) {
     trainTimer += dt;
     let count = 0;
     while (trainTimer >= stepInterval && count < maxStepsPerFrame) {
@@ -2060,15 +2454,19 @@ function frame(now) {
   const trainAlpha = training ? Math.min(1, trainTimer / stepInterval) : 1;
 
   if (activePage === 'train') {
-    trainRenderer.render(trainGame, trainAlpha, { deathFlash: trainDeathFlash });
+    if (trainSetupConfirmed) {
+      trainRenderer.render(trainGame, trainAlpha, { deathFlash: trainDeathFlash });
+    }
     if (now - lastTrainUiTime >= 120) {
       refreshTrainStats();
       lastTrainUiTime = now;
     }
     if (now - lastChartTime >= 350) {
-      drawChart();
-      drawRewardChart();
-      refreshRewardStats();
+      if (trainSetupConfirmed) {
+        drawChart();
+        drawRewardChart();
+        refreshRewardStats();
+      }
       lastChartTime = now;
     }
   }
@@ -2117,7 +2515,7 @@ document.addEventListener('visibilitychange', () => {
 
 function handleResize() {
   if (activePage === 'train') {
-    trainRenderer.resize();
+    if (trainSetupConfirmed) trainRenderer.resize();
     drawChart();
     drawRewardChart();
   } else if (activePage === 'play') {
@@ -2146,12 +2544,16 @@ applyAgentToTraining(new DQNAgent(), null, {
   scoreHistory: [],
   rewardHistory: [],
 });
+trainSetupConfirmed = false;
 applyPlayActor(PLAY_HUMAN_VALUE);
+setArchDraft(DEFAULT_DQN_CONFIG.hidden);
+setSetupMode(listModels().length > 0 ? 'existing' : 'new');
 els.modelName.value = '';
 updateTrainIdentityUi();
 setTraining(false);
+refreshTrainBoardVisibility();
 setTrainStatus(
-  'Aucun modèle chargé. Sélectionnez un modèle enregistré ou nommez le nouveau modèle pour démarrer.',
+  'Étape 1 : choisissez un modèle existant ou créez un réseau vierge pour afficher le plateau.',
 );
 initRewardRulesUi();
 updateRewardLegend();
